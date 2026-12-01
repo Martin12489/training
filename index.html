@@ -528,10 +528,9 @@ html,body{height:100%;background:#0E0E0C;font-family:-apple-system,BlinkMacSyste
   </div>
   <nav class="nav-bar">
     <button class="navi active" id="nTraining" onclick="setView('Training')"><div class="ni">🏋️</div><div class="nl">Training</div></button>
-    <button class="navi" id="nErnährung" onclick="setView('Ernährung')"><div class="ni">🥗</div><div class="nl">Ernährung</div></button>
+    <button class="navi" id="nErnährung" onclick="openNutrition()"><div class="ni">🥗</div><div class="nl">Ernährung ↗</div></button>
     <button class="navi" id="nFortschritt" onclick="setView('Fortschritt')"><div class="ni">📈</div><div class="nl">Fortschritt</div></button>
     <button class="navi" id="nProfil" onclick="setView('Profil')"><div class="ni">👤</div><div class="nl">Profil</div></button>
-    <button class="navi" id="nScan" onclick="setView('Scan')"><div class="ni">🍽️</div><div class="nl">Mahlzeit</div></button>
   </nav>
   <input type="file" id="fileInput" accept="image/*" onchange="handleFileSelect(event)"/>
 </div>
@@ -1172,6 +1171,7 @@ function resetTransientState(){
   editingHistIdx=null;
   if(typeof breathTimer!=='undefined'&&breathTimer){stopBreathing();}
 }
+function openNutrition(){scFlush();location.href='nutrition.html';}
 function setView(v){
   // Ernährung/Mahlzeit: beim Öffnen immer auf den heutigen Tag springen (anderer Tag bleibt über die Tagesleiste wählbar)
   const nutrViews=['Ernährung','Scan'];
@@ -1181,7 +1181,7 @@ function setView(v){
   if(typeof breathTimer!=='undefined'&&breathTimer){stopBreathing();}
   ['Training','Ernährung','Fortschritt','Profil','Scan'].forEach(n=>{
     document.getElementById('v'+n).classList.toggle('show',n===v);
-    document.getElementById('n'+n).classList.toggle('active',n===v);
+    const nb=document.getElementById('n'+n);if(nb)nb.classList.toggle('active',n===v);
   });
   if(v==='Fortschritt')renderFortschritt();
   if(v==='Ernährung')renderNutr();
@@ -1279,11 +1279,11 @@ function renderTraining(){
   }
   // ── TAG Di/Sa (1/5): Cardio mit Laufband-Option ──
   if(cD===1||cD===5){
-    el.innerHTML=renderCardioDay(cD);return;
+    el.innerHTML=recHTML+renderCardioDay(cD);return;
   }
   // ── So (6): Ruhetag ──
   if(cD===6){
-    let h=`<div class="rest-card"><div class="rest-icon">🛌</div><div class="rest-title">Ruhetag</div><div class="rest-text">Aktive Erholung erlaubt: kurzer Spaziergang, lockeres Dehnen.<br>Schlafen, essen, regenerieren.</div></div>`;
+    let h=recHTML+`<div class="rest-card"><div class="rest-icon">🛌</div><div class="rest-title">Ruhetag</div><div class="rest-text">Aktive Erholung erlaubt: kurzer Spaziergang, lockeres Dehnen.<br>Schlafen, essen, regenerieren.</div></div>`;
     h+=renderStretchSection();
     el.innerHTML=h;return;
   }
@@ -1704,17 +1704,105 @@ function removeFromHistory(i){const hist=loadScanHistory();const removed=hist.sp
 async function handleFileSelect(event){const file=event.target.files[0];if(!file)return;event.target.value='';const key=getApiKey();if(!key)return;const btn=document.getElementById('scanBtn');if(btn){btn.textContent='⏳ Wird analysiert...';btn.className='scan-btn loading';btn.disabled=true;}try{const b64=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result.split(',')[1]);r.onerror=()=>rej(new Error('Lesen fehlgeschlagen'));r.readAsDataURL(file);});const mime=file.type||'image/jpeg';const resp=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'Content-Type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:'claude-sonnet-4-6',max_tokens:500,messages:[{role:'user',content:[{type:'image',source:{type:'base64',media_type:mime,data:b64}},{type:'text',text:'Analysiere dieses Nährwertetikett. Antworte NUR mit JSON (keine Backticks): {"name":"Produktname","per100":{"kcal":0,"protein":0,"carbs":0,"fat":0}} Alle Werte pro 100g.'}]}]})});if(!resp.ok){const err=await resp.json();throw new Error(err.error?.message||'API Fehler '+resp.status);}const data=await resp.json();const text=data.content.map(c=>c.text||'').join('');const clean=text.replace(/```json|```/g,'').trim();scanResult=JSON.parse(clean);}catch(e){scanResult=null;const errBox=document.createElement('div');errBox.className='scan-error';errBox.innerHTML=`<strong>Fehler:</strong> ${e.message}`;const el=document.getElementById('vScan');if(el)el.insertBefore(errBox,el.firstChild);}renderScan();}
 
 // ── GITHUB SYNC ───────────────────────────────────────────────────
-let githubSHA=null;let syncTimeout=null;let syncStatus='idle';
+let syncStatus='idle';
 function getGithubConfig(){return ld('tc_github',{token:'',owner:'',repo:''});}
 function githubConfigured(){const c=getGithubConfig();return !!(c.token&&c.owner&&c.repo);}
-function getAllData(){const data={};for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(key&&key.startsWith('tc_')&&key!=='tc_github'){try{data[key]=JSON.parse(localStorage.getItem(key));}catch(e){data[key]=localStorage.getItem(key);}}}return data;}
-async function loadFromGithub(){if(!githubConfigured())return;const c=getGithubConfig();setSyncStatus('syncing');try{const resp=await fetch(`https://api.github.com/repos/${c.owner}/${c.repo}/contents/data.json`,{headers:{'Authorization':`token ${c.token}`,'Accept':'application/vnd.github.v3+json'}});if(resp.status===404){setSyncStatus('idle');return;}if(!resp.ok)throw new Error('Laden fehlgeschlagen: '+resp.status);const json=await resp.json();githubSHA=json.sha;const data=JSON.parse(decodeURIComponent(escape(atob(json.content.replace(/\n/g,'')))));Object.entries(data).forEach(([k,v])=>{localStorage.setItem(k,JSON.stringify(v));});setSyncStatus('saved');// Woche + Tag nach GitHub-Load neu berechnen (tc_start_date jetzt geladen)
-cW=getTodayWeek();cD=getTodayDay();renderAll();}catch(e){console.error('GitHub load:',e);setSyncStatus('error',e.message);}}
-async function saveToGithub(){if(!githubConfigured())return;const c=getGithubConfig();setSyncStatus('syncing');try{const data=getAllData();const content=btoa(unescape(encodeURIComponent(JSON.stringify(data,null,0))));const body={message:'Auto-save '+new Date().toISOString(),content,...(githubSHA?{sha:githubSHA}:{})};const resp=await fetch(`https://api.github.com/repos/${c.owner}/${c.repo}/contents/data.json`,{method:'PUT',headers:{'Authorization':`token ${c.token}`,'Accept':'application/vnd.github.v3+json','Content-Type':'application/json'},body:JSON.stringify(body)});if(!resp.ok){const err=await resp.json();throw new Error(err.message||'Speichern fehlgeschlagen');}const json=await resp.json();githubSHA=json.content.sha;sv('tc_last_sync',new Date().toISOString());setSyncStatus('saved');}catch(e){console.error('GitHub save:',e);setSyncStatus('error',e.message);}}
-function scheduleSave(){if(!githubConfigured())return;clearTimeout(syncTimeout);setSyncStatus('pending');syncTimeout=setTimeout(saveToGithub,3000);}
+function scStatus(s,m){setSyncStatus(s,m);}
+// ── GITHUB-BACKUP (gemeinsam für Training + Ernährung, eine data.json) ──
+// Beide Apps liegen unter derselben Adresse und teilen sich den Speicher.
+// Gesichert werden alle tc_* und nutr_* Daten – ohne Zugangsdaten und API-Keys.
+var SC_PREFIX=['tc_','nutr_'];
+var SC_SKIP={'tc_github':1,'tc_apikey':1,'nutr_key':1,'tc_last_sync':1};
+var scSHA=null,scTimer=null,scBusy=false,scAgain=false;
+function scCfg(){try{return JSON.parse(localStorage.getItem('tc_github'))||{};}catch(e){return {};}}
+function scOn(){var c=scCfg();return !!(c.token&&c.owner&&c.repo);}
+function scSynced(k){return !SC_SKIP[k]&&SC_PREFIX.some(function(p){return k.indexOf(p)===0;});}
+function scUrl(){var c=scCfg();return 'https://api.github.com/repos/'+encodeURIComponent(c.owner)+'/'+encodeURIComponent(c.repo)+'/contents/data.json';}
+function scHead(json){var h={'Authorization':'token '+scCfg().token,'Accept':'application/vnd.github.v3+json'};if(json)h['Content-Type']='application/json';return h;}
+function scSnapshot(){var d={};for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k&&scSynced(k)){try{d[k]=JSON.parse(localStorage.getItem(k));}catch(e){d[k]=localStorage.getItem(k);}}}return d;}
+function scEnc(s){return btoa(unescape(encodeURIComponent(s)));}
+function scDec(s){return decodeURIComponent(escape(atob(String(s).replace(/\n/g,''))));}
+async function scGet(){
+  var r=await fetch(scUrl(),{headers:scHead(),cache:'no-store'});
+  if(r.status===404){scSHA=null;return null;}
+  if(!r.ok)throw new Error('Laden fehlgeschlagen: '+r.status);
+  var j=await r.json();scSHA=j.sha;
+  var content=j.content;
+  if(!content&&j.git_url){var b=await fetch(j.git_url,{headers:scHead(),cache:'no-store'});content=(await b.json()).content;}
+  return JSON.parse(scDec(content));
+}
+async function scLoad(onApplied){
+  if(!scOn())return;
+  scStatus('syncing');
+  try{
+    var data=await scGet();
+    var dirty=!!localStorage.getItem('sc_dirty');
+    var known=localStorage.getItem('sc_rev')!==null;
+    var localRev=parseInt(localStorage.getItem('sc_rev')||'0',10);
+    var changed=false;
+    if(data){
+      var remoteRev=data._rev||0;
+      if(!known||remoteRev>localRev){
+        Object.keys(data).forEach(function(k){
+          if(k==='_rev'||!scSynced(k))return;
+          if(dirty&&localStorage.getItem(k)!==null)return; /* noch nicht gesicherte lokale Änderungen behalten */
+          var v=JSON.stringify(data[k]);
+          if(localStorage.getItem(k)!==v){localStorage.setItem(k,v);changed=true;}
+        });
+        localStorage.setItem('sc_rev',String(remoteRev));
+      }
+    }
+    if(dirty||!data||!known){await scSave();}else{scStatus('saved');}
+    if(changed&&onApplied)onApplied();
+  }catch(e){console.error('Backup laden:',e);scStatus('error',e.message);}
+}
+async function scSave(){
+  if(!scOn())return;
+  if(scBusy){scAgain=true;return;}
+  scBusy=true;scStatus('syncing');
+  var started=Date.now();
+  try{
+    for(var attempt=0;attempt<2;attempt++){
+      var rev=Date.now();var d=scSnapshot();d._rev=rev;
+      var body={message:'Backup '+new Date(rev).toISOString(),content:scEnc(JSON.stringify(d))};
+      if(scSHA)body.sha=scSHA;
+      var r=await fetch(scUrl(),{method:'PUT',headers:scHead(true),body:JSON.stringify(body)});
+      if(r.ok){
+        var j=await r.json();scSHA=j.content.sha;
+        localStorage.setItem('sc_rev',String(rev));
+        if(parseInt(localStorage.getItem('sc_dirty')||'0',10)<=started)localStorage.removeItem('sc_dirty');
+        localStorage.setItem('tc_last_sync',JSON.stringify(new Date().toISOString()));
+        scStatus('saved');break;
+      }
+      if((r.status===409||r.status===422)&&attempt===0){ /* Datei wurde zwischendurch geändert -> aktuelle Version holen, nochmal */
+        var g=await fetch(scUrl(),{headers:scHead(),cache:'no-store'});
+        scSHA=g.ok?(await g.json()).sha:null;continue;
+      }
+      var err={};try{err=await r.json();}catch(e){}
+      throw new Error(err.message||('Speichern fehlgeschlagen: '+r.status));
+    }
+  }catch(e){console.error('Backup speichern:',e);scStatus('error',e.message);}
+  scBusy=false;
+  if(scAgain){scAgain=false;scSave();}
+}
+function scSchedule(){
+  try{localStorage.setItem('sc_dirty',String(Date.now()));}catch(e){}
+  if(!scOn())return;
+  clearTimeout(scTimer);scStatus('pending');
+  scTimer=setTimeout(function(){scTimer=null;scSave();},2500);
+}
+function scFlush(){if(scTimer){clearTimeout(scTimer);scTimer=null;scSave();}}
+document.addEventListener('visibilitychange',function(){if(document.hidden)scFlush();});
+window.addEventListener('pagehide',scFlush);
+// ── ENDE BACKUP ──
+
+function getAllData(){return scSnapshot();}
+function loadFromGithub(){return scLoad(function(){cW=getTodayWeek();cD=getTodayDay();renderAll();});}
+function saveToGithub(){return scSave();}
+function scheduleSave(){scSchedule();}
 let lastSyncError='';
 function setSyncStatus(status,msg){syncStatus=status;const el=document.getElementById('syncIndicator');if(!el)return;if(!githubConfigured()){el.style.display='none';return;}el.style.display='flex';if(status==='error')lastSyncError=msg||'Unbekannter Fehler';const cfg={idle:{icon:'☁️',label:'GitHub',color:'var(--text3)'},pending:{icon:'⏳',label:'...',color:'var(--amber)'},syncing:{icon:'⏳',label:'Syncing',color:'var(--amber)'},saved:{icon:'✓',label:'Gespeichert',color:'var(--green)'},error:{icon:'⚠️',label:'Fehler',color:'var(--red)'}};const s=cfg[status]||cfg.idle;const clickable=status==='error'?` onclick="alert('GitHub Sync Fehler: '+lastSyncError)" style="cursor:pointer"`:'';el.innerHTML=`<span${clickable} style="color:${s.color};font-size:11px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block">${s.icon} ${s.label}</span>`;}
-function saveGithubConfig(){const token=document.getElementById('ghToken').value.trim();const owner=document.getElementById('ghOwner').value.trim();const repo=document.getElementById('ghRepo').value.trim();localStorage.setItem('tc_github',JSON.stringify({token,owner,repo}));githubSHA=null;renderProfil();if(token&&owner&&repo)loadFromGithub();}
+function saveGithubConfig(){const token=document.getElementById('ghToken').value.trim();const owner=document.getElementById('ghOwner').value.trim();const repo=document.getElementById('ghRepo').value.trim();localStorage.setItem('tc_github',JSON.stringify({token,owner,repo}));scSHA=null;localStorage.removeItem('sc_rev');renderProfil();if(token&&owner&&repo)loadFromGithub();}
 function syncNow(){saveToGithub().then(()=>{if(cV==='Profil')renderProfil();});}
 
 function forceCleanGithub(){
@@ -1757,8 +1845,7 @@ function calcAmpel(s){
 }
 
 function renderRecoveryCheck(){
-  // Nur an Krafttagen (Mo, Mi, Fr)
-  if(cD!==0&&cD!==2&&cD!==4)return '';
+  // Check-in an jedem Tag
   const rec=getRecovery();
   if(rec){
     const a=calcAmpel(rec);
@@ -1771,7 +1858,7 @@ function renderRecoveryCheck(){
   ];
   const isT=cW===getTodayWeek()&&cD===getTodayDay();
   if(!recOpen){return `<button class="rec-collapsed" onclick="recOpen=true;renderTraining()"><span><span class="rec-c-title">Check-in</span><span class="rec-c-sub">Schlaf · Körper · Kopf</span></span><span class="rec-c-go">Ausfüllen ›</span></button>`;}
-  let h=`<div class="recovery-card"><div class="recovery-title">Check-in vor dem Training${isT?'':' · '+['Mo','Di','Mi','Do','Fr','Sa','So'][cD]+' W'+(cW+1)}</div><div style="font-size:11px;color:var(--text3);margin-bottom:12px;line-height:1.6">${isT?'Ausfüllen direkt bevor du trainierst – in der Umkleide oder auf dem Weg.':'Vorausgefüllt für diesen Trainingstag.'}</div>`;
+  let h=`<div class="recovery-card"><div class="recovery-title">Check-in${[0,2,4].includes(cD)?' vor dem Training':''}${isT?'':' · '+['Mo','Di','Mi','Do','Fr','Sa','So'][cD]+' W'+(cW+1)}</div><div style="font-size:11px;color:var(--text3);margin-bottom:12px;line-height:1.6">${isT?([0,2,4].includes(cD)?'Ausfüllen direkt bevor du trainierst – in der Umkleide oder auf dem Weg.':'Kurz morgens ausfüllen – wie geht es dir heute?'):'Eingetragen für diesen Tag.'}</div>`;
   metrics.forEach(m=>{
     h+=`<div class="recovery-row"><div class="recovery-label">${m.label}</div><div style="font-size:11px;color:var(--text3);margin-bottom:5px">${m.desc}</div><div class="recovery-btns" id="rec_${m.id}">`;
     const lbls=['Sehr schlecht','Schlecht','Mittel','Gut','Sehr gut'];
