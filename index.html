@@ -48,6 +48,7 @@ html,body{height:100%;background:#0E0E0C;font-family:-apple-system,BlinkMacSyste
 .day-btn.active{background:var(--green);border-color:var(--green);color:#000}
 .day-btn.done{border-color:var(--gdim);color:var(--gdim)}
 .day-btn.sa.active{background:var(--green);border-color:var(--green);color:#000}
+.day-btn.pre-start{opacity:.3}
 .day-btn.rest-day.active{background:var(--s3);border-color:var(--border2);color:var(--text)}
 .day-btn.fr{color:var(--text3);border-color:var(--border)}
 .day-btn.cardio-day{color:var(--blue);border-color:rgba(74,158,240,0.3)}
@@ -1153,14 +1154,21 @@ function getTodayDay(){
   const m={0:6,1:0,2:1,3:2,4:3,5:4,6:5};
   return m[new Date().getDay()];
 }
+/* Wochen laufen Montag bis Sonntag. Woche 1 = die Kalenderwoche des Starttags
+   (beginnt der Plan an einem Mittwoch, ist Woche 1 also Mi–So). */
+function startDayIdx(){const sd=ld('tc_start_date',null);if(!sd)return 0;return (new Date(sd).getDay()+6)%7;}
+function planMonday(){const s=new Date(ld('tc_start_date',null));s.setHours(0,0,0,0);s.setDate(s.getDate()-startDayIdx());return s;}
+function daysSincePlanMonday(){
+  const today=new Date();today.setHours(0,0,0,0);
+  const diff=Math.round((today-planMonday())/864e5);
+  return Math.max(0,diff-ld('tc_pause_days',0));
+}
 function getRawWeek(){
   /* Woche ohne Obergrenze – zeigt, ob der 6-Wochen-Plan schon abgelaufen ist */
-  const sd=ld('tc_start_date',null);if(!sd)return 0;
-  const start=new Date(sd);const today=new Date();
-  today.setHours(0,0,0,0);start.setHours(0,0,0,0);
-  const diff=Math.max(0,Math.floor((today-start)/864e5)-ld('tc_pause_days',0));
-  return Math.floor(diff/7);
+  if(!ld('tc_start_date',null))return 0;
+  return Math.floor(daysSincePlanMonday()/7);
 }
+function isBeforeStart(w,d){return w===0&&d<startDayIdx();}
 function renderPlanOverBanner(){
   if(getRawWeek()<=5)return '';
   const sd=new Date(ld('tc_start_date',null));
@@ -1170,16 +1178,8 @@ function renderPlanOverBanner(){
     <div class="po-sub">Löscht die alten Trainingseinträge. Profil, Habits und Ernährung bleiben erhalten.</div></div>`;
 }
 function getTodayWeek(){
-  const sd=ld('tc_start_date',null);
-  if(!sd)return 0;
-  const start=new Date(sd);const today=new Date();
-  today.setHours(0,0,0,0);start.setHours(0,0,0,0);
-  let diff=Math.floor((today-start)/(1000*60*60*24));
-  // Pause-Offset abziehen
-  const pauseDays=ld('tc_pause_days',0);
-  diff=Math.max(0,diff-pauseDays);
-  if(diff<0)return 0;
-  return Math.min(Math.floor(diff/7),5);
+  if(!ld('tc_start_date',null))return 0;
+  return Math.min(getRawWeek(),5);
 }
 function isToday(w,d){return w===getTodayWeek()&&d===getTodayDay();}
 function goToToday(){cW=getTodayWeek();cD=getTodayDay();renderAll();}
@@ -1251,8 +1251,9 @@ function setPR(i){cPR=i;renderFortschritt();}
 
 // ── COMPLETION ───────────────────────────────────────────────────
 const TRAIN_DAYS=[0,1,2,4,5]; /* Mo, Di, Mi, Fr, Sa */
-const TOTAL_UNITS=TRAIN_DAYS.length*6;
+function totalUnits(){return TRAIN_DAYS.length*6-TRAIN_DAYS.filter(d=>d<startDayIdx()).length;}
 function dayDone(w,d){
+  if(isBeforeStart(w,d))return false;
   if(d===3||d===6)return false;
   if(d===1||d===5){
     if(ld(`tc_w${w}_d${d}_cond`,false))return true;
@@ -1260,16 +1261,17 @@ function dayDone(w,d){
   }
   return ld(`tc_w${w}_d${d}_cond`,false);
 }
-function weekDone(w){return TRAIN_DAYS.every(d=>dayDone(w,d));}
+function weekDays(w){return TRAIN_DAYS.filter(d=>!isBeforeStart(w,d));}
+function weekDone(w){return weekDays(w).every(d=>dayDone(w,d));}
 function totalDone(){let n=0;for(let w=0;w<6;w++)TRAIN_DAYS.forEach(d=>{if(dayDone(w,d))n++;});return n;}
-function weekPct(w){let n=0;TRAIN_DAYS.forEach(d=>{if(dayDone(w,d))n++;});return Math.round(n/TRAIN_DAYS.length*100);}
+function weekPct(w){const ds=weekDays(w);let n=0;ds.forEach(d=>{if(dayDone(w,d))n++;});return Math.round(n/ds.length*100);}
 function calcStreak(){let s=0;for(let w=0;w<6;w++){if(weekDone(w))s=w+1;else break;}return s;}
 
 // ── HEADER ───────────────────────────────────────────────────────
 function updateHeader(){
-  const done=totalDone();const pct=Math.round(done/TOTAL_UNITS*100);
+  const done=totalDone();const TU=totalUnits();const pct=Math.round(done/TU*100);
   document.getElementById('wName').textContent='Woche '+(cW+1);
-  document.getElementById('hProg').textContent=done+'/'+TOTAL_UNITS;
+  document.getElementById('hProg').textContent=done+'/'+TU;
   document.getElementById('pFill').style.width=pct+'%';
   document.getElementById('pPct').textContent=pct+'%';
   const tw=getTodayWeek();const td=getTodayDay();
@@ -1280,6 +1282,7 @@ function updateHeader(){
     const cl=['day-btn'];
     if(i===cD)cl.push('active');
     if(i===1||i===5)cl.push('cardio-day');if(i===3||i===6)cl.push('rest-day');
+    if(ld('tc_start_date',null)&&isBeforeStart(cW,i))cl.push('pre-start');
     if(i!==cD&&dayDone(cW,i))cl.push('done');
     if(i===td&&cW===tw&&i!==cD)cl.push('today-dot');
     t.className=cl.join(' ');
@@ -1323,6 +1326,11 @@ function renderTraining(){
       <button class="setup-start-btn" onclick="startPlan()">Plan jetzt starten</button>
       <div class="setup-sub">Alle Trainingsdaten werden täglich automatisch gespeichert.<br>Ernährung wird immer für den heutigen Tag getrackt.</div>
     </div>`;
+    return;
+  }
+  if(isBeforeStart(cW,cD)){
+    const s=new Date(sd);
+    el.innerHTML=`<div class="rest-card"><div class="rest-icon">🗓️</div><div class="rest-title">Vor Planstart</div><div class="rest-text">Dein Plan startete am ${s.toLocaleDateString('de-DE',{weekday:'long',day:'numeric',month:'long'})}. Woche 1 läuft deshalb von ${s.toLocaleDateString('de-DE',{weekday:'long'})} bis Sonntag, ab Woche 2 immer Montag bis Sonntag.</div></div>`;
     return;
   }
   // Recovery check + supplements at top (only for training days)
@@ -2329,6 +2337,32 @@ function renderAll(){
   if(cV==='Profil')renderProfil();
   if(cV==='Scan')renderScan();
 }
+
+/* Einmalig: Einträge aus der alten Zählung (Woche = 7 Tage ab Starttag) in Kalenderwochen umschreiben.
+   Alte Woche w, Tag d vor dem Start-Wochentag gehört jetzt zu Woche w+1. */
+(function migrateWeekAnchor(){
+  try{
+    if(localStorage.getItem('tc_week_anchor'))return;
+    if(localStorage.getItem('tc_start_date')){
+      const sdi=startDayIdx();
+      if(sdi>0){
+        const moves=[];
+        for(let i=0;i<localStorage.length;i++){
+          const k=localStorage.key(i);
+          const m=k&&k.match(/^(tc_.*?)w(\d+)_d(\d)((?:_.*)?)$/);
+          if(!m)continue;
+          const w=+m[2],d=+m[3];
+          if(d<sdi&&w<5)moves.push([k,m[1]+'w'+(w+1)+'_d'+d+m[4]]);
+        }
+        /* von hinten nach vorne, damit nichts überschrieben wird */
+        moves.sort((a,b)=>b[0].localeCompare(a[0],undefined,{numeric:true}));
+        moves.forEach(([from,to])=>{localStorage.setItem(to,localStorage.getItem(from));localStorage.removeItem(from);});
+      }
+      localStorage.setItem('sc_dirty',String(Date.now()));
+    }
+    localStorage.setItem('tc_week_anchor',JSON.stringify('monday'));
+  }catch(e){console.error('Migration',e);}
+})();
 
 setSyncStatus('idle');
 cW=getTodayWeek();
