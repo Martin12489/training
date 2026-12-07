@@ -1161,12 +1161,18 @@ function planMonday(){const s=new Date(ld('tc_start_date',null));s.setHours(0,0,
 function daysSincePlanMonday(){
   const today=new Date();today.setHours(0,0,0,0);
   const diff=Math.round((today-planMonday())/864e5);
-  return Math.max(0,diff-ld('tc_pause_days',0));
+  return Math.max(0,diff-validPauseDays());
 }
 function getRawWeek(){
   /* Woche ohne Obergrenze – zeigt, ob der 6-Wochen-Plan schon abgelaufen ist */
   if(!ld('tc_start_date',null))return 0;
   return Math.floor(daysSincePlanMonday()/7);
+}
+/* Pausentage gelten nur für den Plan, in dem sie entstanden sind.
+   Alte Pausen (z. B. aus einem früheren Plan) werden ignoriert. */
+function validPauseDays(){
+  const f=ld('tc_pause_for',null);
+  return f&&f===ld('tc_start_date',null)?(ld('tc_pause_days',0)||0):0;
 }
 function isBeforeStart(w,d){return w===0&&d<startDayIdx();}
 function renderPlanOverBanner(){
@@ -1187,7 +1193,7 @@ function goToToday(){cW=getTodayWeek();cD=getTodayDay();renderAll();}
 function startPlan(){
   const today=new Date();
   today.setHours(0,0,0,0);
-  localStorage.removeItem('tc_pause_days');localStorage.removeItem('tc_pause_start');
+  localStorage.removeItem('tc_pause_days');localStorage.removeItem('tc_pause_start');localStorage.removeItem('tc_pause_for');
   sv('tc_start_date',today.toISOString());
   cW=getTodayWeek();cD=getTodayDay();
   renderAll();
@@ -1469,8 +1475,8 @@ function renderProfil(){
   <div class="lbl" style="margin-top:16px">Plan pausieren</div>
   <div class="profile-card">
     ${(()=>{
-      const pauseStart=ld('tc_pause_start',null);
-      const pauseDays=ld('tc_pause_days',0);
+      const pauseStart=ld('tc_pause_for',null)===ld('tc_start_date',null)?ld('tc_pause_start',null):null;
+      const pauseDays=validPauseDays();
       if(pauseStart){
         const start=new Date(pauseStart);
         const today=new Date();
@@ -1519,6 +1525,7 @@ function fixStartDate(){
 function startPause(){
   if(!confirm('Plan jetzt pausieren? Die Wochenzählung wird eingefroren bis du "Pause beenden" drückst.'))return;
   sv('tc_pause_start',new Date().toISOString());
+  sv('tc_pause_for',ld('tc_start_date',null));
   renderProfil();
 }
 
@@ -1528,8 +1535,9 @@ function endPause(){
   const start=new Date(pauseStart);
   const today=new Date();
   const days=Math.floor((today-start)/(1000*60*60*24));
-  const existing=ld('tc_pause_days',0);
+  const existing=validPauseDays();
   sv('tc_pause_days',existing+days);
+  sv('tc_pause_for',ld('tc_start_date',null));
   sv('tc_pause_start',null);
   cW=getTodayWeek();cD=getTodayDay();
   renderAll();
@@ -1541,7 +1549,7 @@ function resetPlan(){
     if(k.startsWith('tc_w')||k.startsWith('tc_macro')||k.startsWith('tc_scan')||k.startsWith('tc_nutr')||
        k.startsWith('tc_rec_')||k.startsWith('tc_rating')||k.startsWith('tc_supp')||
        k.startsWith('tc_hentry')||k.startsWith('tc_meas')||k.startsWith('tc_z2_')||k.startsWith('tc_mob_')||
-       k==='tc_start_date'||k==='tc_last_sync'||k==='tc_pause_days'||k==='tc_pause_start')
+       k==='tc_start_date'||k==='tc_last_sync'||k==='tc_pause_days'||k==='tc_pause_start'||k==='tc_pause_for')
       localStorage.removeItem(k);
   }
   cW=0;cD=getTodayDay();
